@@ -342,6 +342,12 @@
              "," + remRange + ',"' + cat + '")';
     }
 
+    /* grand total: jangan pakai kriteria bulan — "Grand Total" bukan nama bulan,
+       SUMIFS akan mengembalikan 0 di Excel maupun WPS. */
+    function sumifsAll(valCol, cat) {
+      return "SUMIFS(" + rng(valCol) + "," + remRange + ',"' + cat + '")';
+    }
+
     /* header blok */
     var c;
     sm.getCell(3, 2).value = "Values";
@@ -400,9 +406,9 @@
     cats.forEach(function (cat, k) {
       var f = cat === "Late" ? { po: grand.latePO, arr: grand.lateArr } : { po: grand.onPO, arr: grand.onArr };
       var cp = sm.getCell(r, poFieldCol + k);
-      cp.value = { formula: sumifs(poCol, cat, "$A$" + r).replace("$A$" + r, "$A$" + r), result: f.po };
+      cp.value = { formula: sumifsAll(poCol, cat), result: f.po };
       var ca = sm.getCell(r, arrFieldCol + k);
-      ca.value = { formula: sumifs(arrCol, cat, "$A$" + r), result: f.arr };
+      ca.value = { formula: sumifsAll(arrCol, cat), result: f.arr };
     });
     var gtp = grand.latePO + grand.onPO, gta = grand.lateArr + grand.onArr;
     sm.getCell(r, totPoCol).value = { formula: colLetter(poFieldCol) + r + "+" + colLetter(poFieldCol + 1) + r, result: gtp };

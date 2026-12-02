@@ -29,9 +29,6 @@
   header.mast h1{font-family:var(--display);font-size:clamp(3rem,9vw,4.5rem);font-weight:500;letter-spacing:-.01em;line-height:.95;margin:0}
   header.mast p.deck{max-width:46rem;margin:20px 0 0;font-size:15px;color:var(--ink-2)}
   header.mast code{font-family:var(--mono);font-size:13px;color:var(--ink)}
-  header.mast nav{margin-top:20px;font-family:var(--mono);font-size:12px}
-  header.mast nav a{color:var(--ink-2);text-decoration:none;border-bottom:1px solid var(--rule-2)}
-  header.mast nav a:hover{color:var(--accent);border-color:var(--accent)}
 
   h2.sec{display:flex;align-items:center;gap:16px;font:500 11px/1 var(--mono);letter-spacing:.16em;color:var(--muted);margin:56px 0 0}
   h2.sec::after{content:"";flex:1;height:1px;background:var(--rule)}
@@ -123,8 +120,7 @@
 <div class="wrap">
   <header class="mast">
     <h1>Inbound</h1>
-    <p class="deck">Ubah ekspor <code>PURCHASE ORDER LINES VS ARRIVAL</code> jadi workbook <em>Inbound</em>: kolom <em>Bulan</em> dari tanggal PO, <code>Planned receipt + 7 hari</code>, <code>GAP</code>, <code>Remarks</code>, dan rekap per bulan. Format, merge, dan freeze pane berkas asli tetap utuh.</p>
-    <nav><a href="sl-otif.html">Versi SL &amp; OTIF (qty) &rarr;</a></nav>
+    <p class="deck">Ubah ekspor <code>PURCHASE ORDER LINES VS ARRIVAL</code> jadi workbook <em>Inbound</em>: kolom <em>Bulan</em> dari tanggal PO, <code>Planned receipt + 7 hari</code>, <code>GAP</code>, <code>Remarks</code>, dan rekap per bulan. Format, merge, dan freeze pane berkas asli tetap utuh. Rekap ditulis sebagai pivot table native plus kolom <code>%Inbound</code> / <code>%OTIF</code> yang bisa ditelusuri.</p>
   </header>
 
   <section aria-labelledby="s1">
@@ -180,7 +176,14 @@ if (typeof ExcelJS === "undefined") {
   document.write('<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"><\/script>');
 }
 </script>
+<script src="jszip.min.js"></script>
+<script>
+if (typeof JSZip === "undefined") {
+  document.write('<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"><\/script>');
+}
+</script>
 <script src="inbound-core.js"></script>
+<script src="pivot-core.js"></script>
 <script>
 (function () {
   "use strict";
@@ -286,6 +289,13 @@ if (typeof ExcelJS === "undefined") {
         var wb = await readFile(f);
         var stats = INBOUND.build(wb, lang);
         var buf = await wb.xlsx.writeBuffer();
+        if (typeof PIVOT !== "undefined") {
+          try {
+            buf = await PIVOT.build(wb, buf);
+          } catch (e) {
+            console.warn("pivot dilewati:", e && e.message);
+          }
+        }
         var r = {
           buf: buf,
           name: INBOUND.outName(f.name, stats),

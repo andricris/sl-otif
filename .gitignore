@@ -1,33 +1,9 @@
-# ---- Node / Vite ----
-node_modules/
-frontend/dist/
-.vite/
-npm-debug.log*
-yarn-error.log*
-pnpm-debug.log*
+# ---- Data mentah / contoh (berisi data nyata; jangan ikut ke repo publik) ----
+*.xlsx
+*.xlsm
+*.xls
 
-# ---- Python ----
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-env/
-.python-version
-
-# ---- Env / secrets ----
-.env
-.env.local
-.env.*.local
-frontend/.env.local
-
-# ---- Vercel ----
-.vercel/
-
-# ---- Tooling lokal ----
-.kilo/
-_work/
-
-# ---- Excel temp lock files (saat file dibuka) ----
+# ---- Excel temp lock (saat file sedang dibuka) ----
 ~$*.xlsx
 ~$*.xls
 
@@ -36,11 +12,11 @@ hasil/
 hasil_web/
 _apiout/
 
+# ---- Tooling lokal ----
+.kilo/
+_work/
+node_modules/
+
 # ---- OS ----
 .DS_Store
 Thumbs.db
-
-# ---- Data mentah / contoh (berisi data nyata; jangan ikut ke repo publik) ----
-*.xlsx
-*.xlsm
-*.xls
