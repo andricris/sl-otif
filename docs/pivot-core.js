@@ -15,6 +15,7 @@
 
   var NCOLS = 24;
   var F_BULAN = 6, F_REMARKS = 23, F_POVAL = 14, F_ARRVAL = 20;
+  var F_PNAME = 2;   /* kolom C = PRINCIPAL NAME */
   var MONTHS = ["Januari","Februari","Maret","April","Mei","Juni",
                 "Juli","Agustus","September","Oktober","November","Desember"];
   var MONTHS_EN = ["January","February","March","April","May","June",
@@ -127,6 +128,14 @@
       var row = [];
       for (c = 1; c <= NCOLS; c++) row.push(cellVal(ws.getRow(r).getCell(c)));
       rows.push(row);
+    }
+
+    /* Principal kosong tetap ikut jadi dimensi supaya total per bulan utuh
+       (kalau dibuang, subtotal bulan tidak akan sama dengan jumlah baris). */
+    for (var pr = 0; pr < rows.length; pr++) {
+      var pvp = rows[pr][F_PNAME];
+      if (pvp == null || String(pvp).trim() === "") rows[pr][F_PNAME] = "(blank)";
+      else rows[pr][F_PNAME] = String(pvp).trim();
     }
 
     var kinds = [], shared = [];
@@ -257,6 +266,43 @@
     var mOrder = monthOrder(cache);
     var rOrder = remarkOrder(cache);
 
+    var mNames = mOrder.map(function (k) { return cache.shared[F_BULAN][k]; });
+    var rNames = rOrder.map(function (k) { return cache.shared[F_REMARKS][k]; });
+
+    /* ---- principal sebagai dimensi baris kedua -------------------------
+       Kalau satu file berisi beberapa principal (mis. GABUNGAN.xlsx), pivot
+       wajib memisahkannya. Kalau cuma satu principal, layout tetap seperti
+       semula supaya file per-principal tidak berubah bentuk. */
+    var pVals = cache.shared[F_PNAME].map(String);
+    var pOrderVals = pVals.slice().sort(function (a, b) {
+      return a.localeCompare(b, "id", { sensitivity: "base" });
+    });
+    var pItems = pOrderVals.map(function (v) { return pVals.indexOf(v); });
+    var pPos = {};
+    pOrderVals.forEach(function (v, i) { pPos[v] = i; });
+    var nP = pOrderVals.length;
+    var multiP = nP > 1;
+
+    /* principal apa saja yang muncul di tiap bulan (urutan display) */
+    var monthPrins = {};
+    cache.rows.forEach(function (row) {
+      var mv = row[F_BULAN], pv = row[F_PNAME];
+      if (mv == null || mv === "") return;
+      var pk = (pv == null) ? "" : String(pv);
+      if (!pk) return;
+      var mk = String(mv);
+      var arr = monthPrins[mk] || (monthPrins[mk] = []);
+      if (arr.indexOf(pk) < 0) arr.push(pk);
+    });
+    Object.keys(monthPrins).forEach(function (mk) {
+      monthPrins[mk].sort(function (a, b) { return pPos[a] - pPos[b]; });
+    });
+
+    var nPrinRows = 0;
+    if (multiP) {
+      Object.keys(monthPrins).forEach(function (mk) { nPrinRows += monthPrins[mk].length; });
+    }
+
     /* pivotFields */
     var pf = [];
     for (var c = 0; c < NCOLS; c++) {
@@ -264,6 +310,12 @@
         var mi = mOrder.map(function (k) { return '<item x="' + k + '"/>'; }).join("");
         pf.push('<pivotField axis="axisRow" compact="0" showAll="0"><items count="' + (nM + 1) + '">' +
                 mi + '<item t="default"/></items></pivotField>');
+      } else if (c === F_PNAME && multiP) {
+        /* principal jadi row field kedua; urutan item = urutan cacheIndex
+           sesuai urutan tampil (pItems), sama seperti yang WPS tulis sendiri. */
+        var pi = pItems.map(function (k) { return '<item x="' + k + '"/>'; }).join("");
+        pf.push('<pivotField axis="axisRow" compact="0" showAll="0"><items count="' + (nP + 1) + '">' +
+                pi + '<item t="default"/></items></pivotField>');
       } else if (c === F_REMARKS) {
         var ri = rOrder.map(function (k) { return '<item x="' + k + '"/>'; }).join("");
         pf.push('<pivotField axis="axisCol" compact="0" showAll="0"><items count="' + (nC + 1) + '">' +
@@ -275,11 +327,32 @@
       }
     }
 
-    /* rowItems: position in pivotField items list */
+    /* ---- layout baris: bulan (subtotal) lalu sub-baris principal ---- */
+    var ZERO = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 };
+    var layout = [];
+    var rCursor = 6;
+    mNames.forEach(function (mname) {
+      layout.push({ kind: "month", month: mname, row: rCursor++ });
+      if (multiP) {
+        (monthPrins[mname] || []).forEach(function (p) {
+          layout.push({ kind: "prin", month: mname, prin: p, row: rCursor++ });
+        });
+      }
+    });
+    var gtRow = rCursor;
+
+    /* rowItems: posisi item di dalam pivotField.items */
     var rowItems = [];
-    for (var r1 = 0; r1 < nM; r1++) {
-      rowItems.push(r1 === 0 ? "<i><x/></i>" : '<i><x v="' + r1 + '"/></i>');
-    }
+    mNames.forEach(function (mname, mi) {
+      rowItems.push(mi === 0 ? "<i><x/></i>" : '<i><x v="' + mi + '"/></i>');
+      if (multiP) {
+        (monthPrins[mname] || []).forEach(function (p) {
+          /* r="1" = ulangi level bulan, lalu set item principal.
+             Bentuk ini yang dipakai WPS sendiri untuk pivot 2 level. */
+          rowItems.push('<i r="1"><x v="' + pPos[p] + '"/></i>');
+        });
+      }
+    });
     rowItems.push('<i t="grand"><x/></i>');
 
     /* colItems */
@@ -296,31 +369,46 @@
       colItems.push(d2 ? '<i t="grand"><x v="' + d2 + '"/></i>' : '<i t="grand"><x/></i>');
     }
 
-    /* location = A3 : (label col + data cols), rows = 3 header rows + months + grand */
-    var ncolsOut = nD * nC + nD + 1;
-    var lastCol = colLetter(ncolsOut);
-    var lastRowOut = 3 + 3 + nM + 1 - 1;
-    var ref = "A3:" + lastCol + lastRowOut;
+    /* ---- kolom sheet PIVOT (1-based) -----------------------------------
+       single principal : A = Bulan, data mulai B
+       multi  principal : A = Bulan, B = PRINCIPAL NAME, data mulai C
+       WPS menambah satu kolom label saat rowFields = 2, jadi blok % wajib
+       ikut digeser — kalau tidak, refresh pivot menimpa %Inbound. */
+    var dataAnchor = 2 + (multiP ? 1 : 0);
+    var totPoCol = dataAnchor + nD * nC;
+    var totArrCol = totPoCol + 1;
+    var pctCol1 = totArrCol + 1, pctCol2 = pctCol1 + 1;
+    var onIdxCol = rNames.indexOf("On Time");
+    var onArrCol = onIdxCol >= 0 ? (dataAnchor + nC + onIdxCol) : (totArrCol - 1);
 
-    var pctCol1 = ncolsOut + 1, pctCol2 = ncolsOut + 2;
+    /* location = A3 : kolom data terakhir (bukan kolom %), baris terakhir =
+       baris Grand Total dari `layout` supaya cocok saat ada sub-baris. */
+    var ref = "A3:" + colLetter(totArrCol) + gtRow;
 
     /* ---- agregat: dipakai untuk mengisi sel pivot secara langsung ----
        WPS tidak menjalankan refreshOnLoad seperti Excel, jadi kalau sel
-       tidak ditulis, sheet PIVOT tampil kosong sampai di-refresh manual. */
-    var agg = {};
+       tidak ditulis, sheet PIVOT tampil kosong sampai di-refresh manual.
+       agg  = per bulan (subtotal), aggP = per bulan per principal. */
+    var agg = {}, aggP = {};
+    function bump(box, rv, po, av) {
+      if (String(rv) === "Late") { box.latePO += po; box.lateArr += av; }
+      else { box.onPO += po; box.onArr += av; }
+    }
     cache.rows.forEach(function (row) {
-      var mv = row[F_BULAN], rv = row[F_REMARKS];
+      var mv = row[F_BULAN], rv = row[F_REMARKS], pv = row[F_PNAME];
       if (mv == null || mv === "") return;
       var mk = String(mv);
-      var a = agg[mk] || (agg[mk] = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 });
       var po = Number(row[F_POVAL]) || 0;
       var av = Number(row[F_ARRVAL]) || 0;
-      if (String(rv) === "Late") { a.latePO += po; a.lateArr += av; }
-      else { a.onPO += po; a.onArr += av; }
+      var a = agg[mk] || (agg[mk] = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 });
+      bump(a, rv, po, av);
+      if (multiP) {
+        var pm = aggP[mk] || (aggP[mk] = {});
+        var pk = String(pv == null ? "" : pv);
+        var b = pm[pk] || (pm[pk] = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 });
+        bump(b, rv, po, av);
+      }
     });
-
-    var mNames = mOrder.map(function (k) { return cache.shared[F_BULAN][k]; });
-    var rNames = rOrder.map(function (k) { return cache.shared[F_REMARKS][k]; });
 
     /* NUMSTYLE / PCTSTYLE diisi setelah styles.xml dipatch */
     var NUMSTYLE = 0, PCTSTYLE = 0;
@@ -347,45 +435,41 @@
              '<f>' + formula + '</f><v>' + n + '</v></c>';
     }
 
-    /* kolom angka di sheet PIVOT (1-based):
-       B..(1+nC) = Sum PO per Remarks, D.. = Sum Arrival per Remarks,
-       totPoCol = Total PO, totArrCol = Total Arrival */
-    var totPoCol = 2 + nD * nC;
-    var totArrCol = 3 + nD * nC;
-    var onIdxCol = rNames.indexOf("On Time");
-    var onArrCol = onIdxCol >= 0 ? (2 + nC + onIdxCol) : (totArrCol - 1);
-
     function buildPivotSheetData() {
-      var rows = [], dataStart = 6, gtRow = dataStart + nM;
+      var rows = [];
 
+      /* header: caption "Values" / "Remarks" mengikuti posisi data */
       rows.push('<row r="3">' +
-        cellTxt(2, 3, "Values") + cellTxt(3, 3, "Remarks") + '</row>');
+        cellTxt(dataAnchor, 3, "Values") +
+        cellTxt(dataAnchor + 1, 3, "Remarks") + '</row>');
 
       rows.push('<row r="4">' +
-        cellTxt(2, 4, "Sum of PO VALUE") +
-        cellTxt(2 + nC, 4, "Sum of ARRIVAL VALUE") +
-        cellTxt(2 + nD * nC, 4, "Total Sum of PO VALUE") +
-        cellTxt(3 + nD * nC, 4, "Total Sum of ARRIVAL VALUE") + '</row>');
+        cellTxt(dataAnchor, 4, "Sum of PO VALUE") +
+        cellTxt(dataAnchor + nC, 4, "Sum of ARRIVAL VALUE") +
+        cellTxt(totPoCol, 4, "Total Sum of PO VALUE") +
+        cellTxt(totArrCol, 4, "Total Sum of ARRIVAL VALUE") + '</row>');
 
       var r5 = cellTxt(1, 5, "Bulan");
+      if (multiP) r5 += cellTxt(2, 5, "PRINCIPAL NAME");
       for (var d0 = 0; d0 < nD; d0++) {
-        for (var c0 = 0; c0 < nC; c0++) r5 += cellTxt(2 + d0 * nC + c0, 5, rNames[c0] || "");
+        for (var c0 = 0; c0 < nC; c0++) {
+          r5 += cellTxt(dataAnchor + d0 * nC + c0, 5, rNames[c0] || "");
+        }
       }
       r5 += cellTxt(pctCol1, 5, "%Inbound");
       r5 += cellTxt(pctCol2, 5, "%OTIF");
       rows.push('<row r="5">' + r5 + '</row>');
 
-      var g = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 };
-      mNames.forEach(function (mname, i) {
-        var a = agg[mname] || { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 };
-        var r = dataStart + i;
-        var xml = cellTxt(1, r, mname);
+      /* satu baris = satu entri layout (bulan subtotal / principal) */
+      function writeStat(r, label, prinLabel, a) {
+        var xml = cellTxt(1, r, label);
+        if (multiP) xml += cellTxt(2, r, prinLabel || "");
         for (var d = 0; d < nD; d++) {
           for (var c = 0; c < nC; c++) {
             var late = (rNames[c] === "Late");
             var v = d === 0 ? (late ? a.latePO : a.onPO)
                             : (late ? a.lateArr : a.onArr);
-            xml += cellNum(2 + d * nC + c, r, v);
+            xml += cellNum(dataAnchor + d * nC + c, r, v);
           }
         }
         var totPO = a.latePO + a.onPO, totArr = a.lateArr + a.onArr;
@@ -398,8 +482,19 @@
           colLetter(onArrCol) + r + "/" + colLetter(totPoCol) + r,
           totPO ? a.onArr / totPO : 0);
         rows.push('<row r="' + r + '">' + xml + '</row>');
-        g.latePO += a.latePO; g.lateArr += a.lateArr;
-        g.onPO += a.onPO; g.onArr += a.onArr;
+      }
+
+      var g = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 };
+      layout.forEach(function (it) {
+        if (it.kind === "month") {
+          var a = agg[it.month] || ZERO;
+          writeStat(it.row, it.month, "", a);
+          g.latePO += a.latePO; g.lateArr += a.lateArr;
+          g.onPO += a.onPO; g.onArr += a.onArr;
+        } else {
+          var pm = (aggP[it.month] || {})[it.prin] || ZERO;
+          writeStat(it.row, "", it.prin, pm);
+        }
       });
 
       var gt = g.latePO + g.onPO, gta = g.lateArr + g.onArr;
@@ -409,7 +504,7 @@
           var lateG = (rNames[cg] === "Late");
           var vg = dg === 0 ? (lateG ? g.latePO : g.onPO)
                             : (lateG ? g.lateArr : g.onArr);
-          gx += cellNum(2 + dg * nC + cg, gtRow, vg);
+          gx += cellNum(dataAnchor + dg * nC + cg, gtRow, vg);
         }
       }
       gx += cellNum(totPoCol, gtRow, gt);
@@ -452,7 +547,8 @@
       ' compact="0" compactData="0" outline="1" outlineData="1" multipleFieldFilters="0">' +
       '<location ref="' + ref + '" firstHeaderRow="1" firstDataRow="3" firstDataCol="1"/>' +
       '<pivotFields count="' + NCOLS + '">' + pf.join("") + "</pivotFields>" +
-      '<rowFields count="1"><field x="' + F_BULAN + '"/></rowFields>' +
+      '<rowFields count="' + (multiP ? 2 : 1) + '"><field x="' + F_BULAN + '"/>' +
+      (multiP ? '<field x="' + F_PNAME + '"/>' : '') + '</rowFields>' +
       '<rowItems count="' + rowItems.length + '">' + rowItems.join("") + "</rowItems>" +
       '<colFields count="2"><field x="-2"/><field x="' + F_REMARKS + '"/></colFields>' +
       '<colItems count="' + colItems.length + '">' + colItems.join("") + "</colItems>" +
@@ -489,7 +585,7 @@
       return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"' +
         ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-        '<dimension ref="A3:' + colLetter(pctCol2) + (6 + nM) + '"/>' +
+        '<dimension ref="A3:' + colLetter(pctCol2) + gtRow + '"/>' +
         '<sheetViews><sheetView workbookViewId="0"/></sheetViews>' +
         '<sheetFormatPr defaultRowHeight="15"/>' + colsXml +
         buildPivotSheetData() + '</worksheet>';

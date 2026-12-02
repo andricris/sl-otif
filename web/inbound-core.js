@@ -196,6 +196,7 @@
       rows.push({
         row: r,
         month: d ? months[d.getUTCMonth()] : "",
+        prin: String(cellVal(ws.getRow(r).getCell(3)) || "").trim(),
         plan: parseDate(cellVal(ws.getRow(r).getCell(planCol))),
         arr: parseDate(cellVal(ws.getRow(r).getCell(arrDateCol))),
         po: num(cellVal(ws.getRow(r).getCell(poValCol))),
@@ -242,16 +243,25 @@
 
     try { ws.rowCount = last; } catch (e) {}
 
-    /* 4. ringkasan gaya pivot */
-    var monthsOrder = [], agg = {};
+    /* 4. ringkasan gaya pivot
+       agg  = per bulan (subtotal), aggP = per bulan per principal supaya
+       rekap di UI bisa menampilkan sub-baris seperti pivot native. */
+    var monthsOrder = [], agg = {}, aggP = {};
+    function addStat(box, onTime, po, av) {
+      if (onTime) { box.onPO += po; box.onArr += av; }
+      else { box.latePO += po; box.lateArr += av; }
+    }
     rows.forEach(function (x) {
       if (!x.month) return;
       if (!agg[x.month]) { agg[x.month] = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 }; monthsOrder.push(x.month); }
-      if (x.arr && x.plan && dayDiff(addDays(x.plan, 7), x.arr) >= 0) {
-        agg[x.month].onPO += x.po; agg[x.month].onArr += x.arrVal;
-      } else {
-        agg[x.month].latePO += x.po; agg[x.month].lateArr += x.arrVal;
-      }
+      var onTime = !!(x.arr && x.plan && dayDiff(addDays(x.plan, 7), x.arr) >= 0);
+      addStat(agg[x.month], onTime, x.po, x.arrVal);
+
+      var pk = String(x.prin || "").trim();
+      if (!pk) return;
+      var pm = aggP[x.month] || (aggP[x.month] = {});
+      var b = pm[pk] || (pm[pk] = { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 });
+      addStat(b, onTime, x.po, x.arrVal);
     });
     if (!monthsOrder.length) {
       rows.forEach(function (x) {
@@ -275,6 +285,14 @@
 
     try { wb.calcProperties.fullCalcOnLoad = true; } catch (e) {}
 
+    /* daftar principal unik, urut sesuai kemunculan — dipakai untuk
+       menandai file gabungan (lebih dari satu principal). */
+    var principalList = [];
+    rows.forEach(function (x) {
+      var pv = String(x.prin || "").trim();
+      if (pv && principalList.indexOf(pv) < 0) principalList.push(pv);
+    });
+
     var totalPO = g.latePO + g.onPO, totalArr = g.lateArr + g.onArr;
     return {
       months: monthsOrder,
@@ -285,7 +303,9 @@
       otif: totalPO ? g.onArr / totalPO : 0,
       cats: cats,
       agg: agg,
+      aggP: aggP,
       grand: g,
+      principals: principalList,
       principal: principalOf(ws, hr, first),
       code: codeOf(ws, hr, first)
     };
@@ -444,9 +464,12 @@
   }
 
   function outName(fileName, stats) {
-    var short = SHORT[String(stats.code || "").toUpperCase()] || cleanPrincipal(stats.principal) || "principal";
-    var first = null;
-    var m = String(fileName || "");
+    var list = stats.principals || [];
+    var multi = list.length > 1;
+    var short = multi
+      ? "gabungan"
+      : (SHORT[String(stats.code || "").toUpperCase()] ||
+         cleanPrincipal(stats.principal) || "principal");
     var month = stats.months && stats.months.length ? stats.months[0] : "Bln";
     var shortMonth = MONTH_SHORT[MONTH_ID.indexOf(month)] ||
                      MONTH_SHORT[MONTH_EN.indexOf(month)] || "Bln";

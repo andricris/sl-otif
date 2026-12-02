@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="utf-8" />
@@ -85,6 +85,11 @@
   .dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
   tbody tr.total{border-top:2px solid var(--ink);background:rgba(223,227,217,.45)}
   tbody tr.total th,tbody tr.total td{font-weight:500}
+  /* file gabungan: sub-baris per principal di bawah subtotal bulan */
+  tbody tr.sub th{font-size:13px;padding-left:24px}
+  tbody tr.sub td{font-size:13px;color:var(--muted)}
+  td.prin{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);text-align:left;white-space:nowrap}
+  tbody tr.sub td.prin{color:var(--ink-2)}
 
   dl.method{margin:16px 0 0;display:grid;grid-template-columns:1fr 1fr;gap:14px 40px;font-size:14px}
   dl.method>div{display:grid;grid-template-columns:132px 1fr;gap:16px;align-items:baseline;padding-bottom:12px;border-bottom:1px solid var(--rule)}
@@ -305,6 +310,8 @@ if (typeof JSZip === "undefined") {
           nlines: stats.nlines,
           cats: stats.cats,
           agg: stats.agg,
+          aggP: stats.aggP,
+          principals: stats.principals,
           grand: stats.grand,
           totalPO: stats.totalPO,
           totalArr: stats.totalArr,
@@ -351,26 +358,47 @@ if (typeof JSZip === "undefined") {
     var hasLate = cats.indexOf("Late") >= 0;
     var hasOn = cats.indexOf("On Time") >= 0;
 
+    /* file gabungan (>1 principal): tambah kolom Principal + sub-baris per
+       principal, sama seperti pivot native di sheet PIVOT. */
+    var principals = r.principals || [];
+    var multiP = principals.length > 1;
+
     var head = '<th scope="col">Bulan</th>';
+    if (multiP) head += '<th scope="col">Principal</th>';
     if (hasLate) head += '<th scope="col">Late · PO</th><th scope="col">Late · Datang</th>';
     if (hasOn) head += '<th scope="col">On Time · PO</th><th scope="col">On Time · Datang</th>';
     head += '<th scope="col">Total PO</th><th scope="col">Total Datang</th>' +
             '<th scope="col">%Inbound</th><th scope="col">%OTIF</th>';
 
+    function rowCells(d) {
+      var tp = cellFor("Late", d, "po") + cellFor("On Time", d, "po");
+      var ta = cellFor("Late", d, "arr") + cellFor("On Time", d, "arr");
+      var out = "";
+      if (hasLate) out += '<td class="num" data-label="Late · PO">' + num(d.latePO) + "</td>" +
+                          '<td class="num" data-label="Late · Datang">' + num(d.lateArr) + "</td>";
+      if (hasOn) out += '<td class="num" data-label="On Time · PO">' + num(d.onPO) + "</td>" +
+                        '<td class="num" data-label="On Time · Datang">' + num(d.onArr) + "</td>";
+      out += '<td class="num" data-label="Total PO">' + num(tp) + "</td>" +
+             '<td class="num" data-label="Total Datang">' + num(ta) + "</td>" +
+             '<td class="pct" data-label="%Inbound">' + (tp ? stat(ta / tp) : "—") + "</td>" +
+             '<td class="pct" data-label="%OTIF">' + (tp ? stat(cellFor("On Time", d, "arr") / tp) : "—") + "</td>";
+      return out;
+    }
+
     var months = r.months || [];
     var body = months.map(function (m) {
       var d = r.agg[m] || { latePO: 0, lateArr: 0, onPO: 0, onArr: 0 };
-      var tp = cellFor("Late", d, "po") + cellFor("On Time", d, "po");
-      var ta = cellFor("Late", d, "arr") + cellFor("On Time", d, "arr");
       var line = '<tr><th scope="row">' + escapeHtml(m) + "</th>";
-      if (hasLate) line += '<td class="num" data-label="Late · PO">' + num(d.latePO) + "</td>" +
-                           '<td class="num" data-label="Late · Datang">' + num(d.lateArr) + "</td>";
-      if (hasOn) line += '<td class="num" data-label="On Time · PO">' + num(d.onPO) + "</td>" +
-                         '<td class="num" data-label="On Time · Datang">' + num(d.onArr) + "</td>";
-      line += '<td class="num" data-label="Total PO">' + num(tp) + "</td>" +
-              '<td class="num" data-label="Total Datang">' + num(ta) + "</td>" +
-              '<td class="pct" data-label="%Inbound">' + (tp ? stat(ta / tp) : "—") + "</td>" +
-              '<td class="pct" data-label="%OTIF">' + (tp ? stat(cellFor("On Time", d, "arr") / tp) : "—") + "</td></tr>";
+      if (multiP) line += '<td class="prin"></td>';
+      line += rowCells(d) + "</tr>";
+      if (multiP) {
+        var pm = (r.aggP || {})[m] || {};
+        principals.forEach(function (p) {
+          if (!pm[p]) return;
+          line += '<tr class="sub"><th scope="row"></th><td class="prin" data-label="Principal">' +
+                  escapeHtml(p) + "</td>" + rowCells(pm[p]) + "</tr>";
+        });
+      }
       return line;
     }).join("");
 
@@ -378,6 +406,7 @@ if (typeof JSZip === "undefined") {
     var F = cellFor("Late", g, "po") + cellFor("On Time", g, "po");
     var G = cellFor("Late", g, "arr") + cellFor("On Time", g, "arr");
     var total = '<tr class="total"><th scope="row">Grand Total</th>';
+    if (multiP) total += '<td class="prin"></td>';
     if (hasLate) total += '<td class="num" data-label="Late · PO">' + num(g.latePO) + "</td>" +
                           '<td class="num" data-label="Late · Datang">' + num(g.lateArr) + "</td>";
     if (hasOn) total += '<td class="num" data-label="On Time · PO">' + num(g.onPO) + "</td>" +

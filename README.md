@@ -8,7 +8,7 @@ Hasil akhir satu berkas `.xlsx` berisi **2 sheet**:
 | Sheet | Isi |
 | --- | --- |
 | `Worksheet` | data PO asli + kolom bantuan (`Bulan`, `Planned receipt + 7 hari`, `GAP`, `Remarks`) |
-| `PIVOT` | **pivot table native** (Bulan × Remarks → Sum PO / Sum Arrival) + kolom `%Inbound` & `%OTIF` berupa **rumus hidup** |
+| `PIVOT` | **pivot table native** (Bulan × Remarks → Sum PO / Sum Arrival) + kolom `%Inbound` & `%OTIF` berupa **rumus hidup**. Kalau satu berkas berisi >1 principal, `PRINCIPAL NAME` otomatis jadi row field kedua (sub-baris per bulan) |
 
 Berkas asli di disk **tidak diubah** — yang diunduh adalah salinan hasil proses.
 
@@ -96,16 +96,28 @@ dan `[Content_Types].xml`.
 </cacheSource>
 ```
 
-Layout pivot:
+Layout pivot bergantung pada jumlah principal di berkas sumber:
 
-| Bagian | Range | Keterangan |
-| --- | --- | --- |
-| Pivot native | `A3:G9` | rows = `Bulan`, cols = `Remarks`, values = Sum `PO VALUE` + `ARRIVAL VALUE` |
-| `%Inbound` | `H6:H9` | `=G{r}/F{r}` (Total Arrival / Total PO) |
-| `%OTIF` | `I6:I9` | `=E{r}/F{r}` (Arrival On Time / Total PO) |
+| Mode | Baris pivot | Data mulai | `%Inbound` | `%OTIF` |
+| --- | --- | --- | --- | --- |
+| **1 principal** | `A3:G9` — rows = `Bulan` | kolom `B` | `H` | `I` |
+| **>1 principal** (mis. `GABUNGAN.xlsx`) | `A3:H11` — rows = `Bulan` → `PRINCIPAL NAME` (sub-baris) | kolom `C` | `I` | `J` |
 
-Range `A3:G{n}` dihitung dinamis dari jumlah bulan nyata, bukan hardcode.
-Kolom `%` sengaja **di luar** range pivot supaya tidak tertimpa saat refresh.
+Rincian:
+
+- `rowFields` = 1 field (`Bulan`) untuk berkas per-principal, atau 2 field
+  (`Bulan`, `PRINCIPAL NAME`) saat berkas gabungan. `rowItems` memakai `r="1"`
+  untuk sub-baris principal — bentuk yang sama dengan pivot 2 level buatan WPS.
+- Setiap bulan tetap punya baris subtotal; principal muncul sebagai sub-baris di
+  bawahnya, berurutan alfabetis.
+- `location ref` dihitung dinamis: kolom data terakhir = `dataAnchor + 2 × Remarks`
+  (`dataAnchor = 2` single, `3` multi), baris terakhir = baris Grand Total.
+- Kolom `%` sengaja **di luar** range pivot (`location`) supaya tidak tertimpa
+  saat refresh. Rumusnya menunjuk sel pivot: `=Total Arrival/Total PO` dan
+  `=On Time Arrival/Total PO`.
+
+Nama file output otomatis `Inbound gabungan bln <Bln>26.xlsx` kalau berkas
+berisi lebih dari satu principal.
 
 **Kenapa tampil tanpa refresh manual:** WPS tidak menghormati
 `refreshOnLoad="1"` (Excel menghormati). Karena itu agregat dihitung di JS dan
